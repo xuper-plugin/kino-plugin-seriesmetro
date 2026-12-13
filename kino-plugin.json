@@ -1,8 +1,8 @@
 {
   "id": "seriesmetro",
   "name": "SeriesMetro",
-  "version": "1.3.9",
-  "apiVersion": 30,
+  "version": "1.3.10",
+  "apiVersion": 31,
   "entry": "plugin.js",
   "icon": "icon.png",
   "description": "Películas y series en latino, castellano o subtituladas, a través de SeriesMetro.",
@@ -148,6 +148,9 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "3c3664bd817c1c2157aff037a757486be651a99654d84b00a50e5dbebebeebb634c88485542f2ee9d1c298f66898977afd667534c210355b3f44fc6b2d5b3d0f"
-  }
+    "value": "e6e9741bc6944616f991b46697ce68f84e0e5e658e5000c00a7c624428e890b05ac03e1429f2e0189617f8eea3d4965145d179cd30156a99de1bd3126a2e1e00"
+  },
+  "bundles": [
+    "xuper-plugin/kino-plugin-kino-resolver"
+  ]
 }
