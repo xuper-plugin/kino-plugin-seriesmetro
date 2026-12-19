@@ -70,7 +70,10 @@ export function requiredExports(caps, settings = [], manifest = {}) {
     ...(settings.some((s) => s && (s.type === "status" || s.type === "qr")) ? [ui.status] : []),
     ...(settings.some((s) => s && s.type === "action") ? [ui.action] : []),
   ];
-  return [...new Set([...caps.flatMap((c) => contract.capabilities.exports[c] || (contract.capabilities.declarative.includes(c) ? [] : [c])), ...fromSettings, ...(manifest.section ? [contract.manifest.section.export] : []), ...(manifest.panel ? [contract.manifest.panel.exports.panel] : []), ...(manifest.setup ? Object.values(contract.manifest.setup.exports) : []), ...(manifest.pluginStore?.mode === "live" ? contract.kinoStore.liveExports : []), ...((manifest.screen?.replaces || []).includes("categories") ? [contract.output.categories.export] : [])])];
+  const all = [...new Set([...caps.flatMap((c) => contract.capabilities.exports[c] || (contract.capabilities.declarative.includes(c) ? [] : [c])), ...fromSettings, ...(manifest.section ? [contract.manifest.section.export] : []), ...(manifest.panel ? [contract.manifest.panel.exports.panel] : []), ...(manifest.setup ? Object.values(contract.manifest.setup.exports) : []), ...(manifest.pluginStore?.mode === "live" ? contract.kinoStore.liveExports : []), ...((manifest.screen?.replaces || []).includes("categories") ? [contract.output.categories.export] : [])])];
+  // A screen.web screen is a page: it exports no screen / screenEvent (the app subtracts them too).
+  const S = contract.manifest.screen.exports;
+  return manifest.screen?.web ? all.filter((f) => f !== S.screen && f !== S.event) : all;
 }
 
 /** PluginManifest.kt's refusals for the `screen` field (apiVersion 14). */
@@ -106,6 +109,50 @@ function goFmt(v) {
   if (v === undefined || v === null) return "null";
   const t = typeof v === "number" ? (Number.isInteger(v) ? String(v) : javaDouble(v)) : typeof v === "object" ? JSON.stringify(v).replace(/\//g, "\\/") : String(v);
   return t.slice(0, 40);
+}
+
+/**
+ * PluginScreenOutput.episodeGoOf (apiVersion 35, additive): a `go.episode`'s value, only its fields, an owner/repo origin, a
+ * ref of 1 to maxRefChars, a whole season and episode in range, the title scrubbed, an optional id (idPattern) and an optional
+ * boolean adult (kept only when true, as Kino's notice keeps it); [bad] told the first reason it is not.
+ */
+export function episodeGoOf(v, bad) {
+  const E = contract.manifest.screen.goEpisode;
+  if (v === null || typeof v !== "object" || Array.isArray(v)) { bad("is not an object"); return null; }
+  if (Object.keys(v).some((k) => !E.fields.includes(k))) { bad(`takes only ${E.fields.join(", ")}`); return null; }
+  const present = (k) => v[k] !== undefined && v[k] !== null;
+  const origin = present("origin") ? v.origin : null;
+  if (typeof origin !== "string" || origin.length > E.maxOriginChars || !new RegExp(E.originPattern).test(origin)) {
+    bad(`origin must be owner/repo, at most ${E.maxOriginChars} characters`); return null;
+  }
+  const ref = present("ref") ? v.ref : null;
+  if (typeof ref !== "string" || ref.length === 0 || ref.length > E.maxRefChars) { bad(`ref must be 1 to ${E.maxRefChars} characters`); return null; }
+  const whole = (k, lo, hi) => {
+    const d = present(k) ? v[k] : null;
+    if (typeof d !== "number" || !Number.isInteger(d) || d < lo || d > hi) { bad(`${k} must be a whole number from ${lo} to ${hi}`); return null; }
+    return d;
+  };
+  const season = whole("season", 0, E.maxSeason);
+  if (season === null) return null;
+  const episode = whole("episode", 1, E.maxEpisode);
+  if (episode === null) return null;
+  const badTitle = `title must be text of at most ${E.maxTitleChars} characters`;
+  const out = { origin, ref, season, episode };
+  if (present("title")) {
+    if (typeof v.title !== "string") { bad(badTitle); return null; }
+    const t = v.title.replace(new RegExp(contract.manifest.screen.goTitleByIds.scrubPattern, "g"), "").trim();
+    if (t.length > E.maxTitleChars) { bad(badTitle); return null; }
+    if (t !== "") out.title = t;
+  }
+  if (present("id")) {
+    if (typeof v.id !== "string" || !new RegExp(E.idPattern).test(v.id)) { bad("id must be 1 to 128 of A-Z a-z 0-9 . _ ~ -"); return null; }
+    out.id = v.id;
+  }
+  if (present("adult")) {
+    if (typeof v.adult !== "boolean") { bad("adult must be true or false"); return null; }
+    if (v.adult) out.adult = true;
+  }
+  return out;
 }
 
 /**
@@ -304,14 +351,19 @@ export function applyImageThemeGoOf(v, allowData, bad) {
     outImage = { url: image.url };
   } else {
     if (!allowData) { bad("image.data is accepted only in the answer to a press, not in a node's own action"); return null; }
-    if (typeof image.mime !== "string" || !A.mimes.includes(image.mime)) { bad(`image.mime must be ${A.mimes.join(", ")}`); return null; }
     if (typeof image.data !== "string") { bad("image.data must be base64 text"); return null; }
+    // A `data:image/<type>;base64,` prefix carries the mime; an explicit mime must agree with it.
+    const prefixed = /^data:([a-z]+\/[a-z0-9.+-]+);base64,/.exec(image.data);
+    const text = prefixed ? image.data.slice(prefixed[0].length) : image.data;
+    if (prefixed && Object.hasOwn(image, "mime") && image.mime !== prefixed[1]) { bad("image.mime does not match the data: prefix"); return null; }
+    const mime = prefixed ? prefixed[1] : image.mime;
+    if (typeof mime !== "string" || !A.mimes.includes(mime)) { bad(`image.mime must be ${A.mimes.join(", ")}`); return null; }
     // Rejected before decoding what could not fit: base64 is 4 characters per 3 bytes.
-    if (image.data.length > Math.floor((A.maxDataBytes + 2) / 3) * 4) { bad(`image.data is over ${A.maxDataBytes} bytes`); return null; }
-    const size = base64Size(image.data);
+    if (text.length > Math.floor((A.maxDataBytes + 2) / 3) * 4) { bad(`image.data is over ${A.maxDataBytes} bytes`); return null; }
+    const size = base64Size(text);
     if (size === null || size === 0) { bad("image.data is not base64"); return null; }
     if (size > A.maxDataBytes) { bad(`image.data is over ${A.maxDataBytes} bytes`); return null; }
-    outImage = { data: image.data, mime: image.mime };
+    outImage = { data: text, mime };
   }
   let fit = A.defaultFit;
   if (v.fit !== undefined && v.fit !== null) {
@@ -328,10 +380,12 @@ export function applyImageThemeGoOf(v, allowData, bad) {
     const roles = Object.keys(contract.manifest.appThemes.tokens).filter((t) => t.startsWith("colors.")).map((t) => t.slice(7));
     const colors = {};
     const pattern = new RegExp(A.colorPattern);
+    if (Object.hasOwn(v.colors, "primary") && Object.hasOwn(v.colors, "accent")) { bad("colors: primary is accent: give one"); return null; }
     for (const key of Object.keys(v.colors)) {
-      if (!roles.includes(key)) { bad(`colors.${key.slice(0, 40)} is not a colour role`); return null; }
+      const role = key === "primary" ? "accent" : key; // `primary` is the common name for the accent colour
+      if (!roles.includes(role)) { bad(`colors.${key.slice(0, 40)} is not a colour role`); return null; }
       if (typeof v.colors[key] !== "string" || !pattern.test(v.colors[key])) { bad(`colors.${key} must look like #RRGGBB`); return null; }
-      colors[key] = v.colors[key];
+      colors[role] = v.colors[key];
     }
     if (Object.keys(colors).length > 0) out.colors = colors;
   }
@@ -648,6 +702,8 @@ function enhance(json, key, block, current, opts, exports) {
   if (block === null || typeof block !== "object" || Array.isArray(block)) return E.dropped.blockNotObject;
   const extra = Object.keys(block).filter((k) => !E.fields.includes(k)).sort()[0];
   if (extra !== undefined) return E.dropped.badField.replace("{field}", shownKey(extra));
+  // apiVersion 42: devices in a block keyed below 42 (that Kino would ignore it): the block is dropped, with this reason.
+  if (has(block, "devices") && key < contract.manifest.devices.apiVersion) return E.dropped.devicesNeedsApi.replace("{min}", String(contract.manifest.devices.apiVersion));
   const candidate = { ...json };
   if (has(block, "capabilities")) {
     const added = block.capabilities;
@@ -667,6 +723,7 @@ function enhance(json, key, block, current, opts, exports) {
   if (has(block, "slot")) candidate.slot = block.slot;
   if (has(block, "openFrom")) candidate.openFrom = block.openFrom;
   if (has(block, "setup")) candidate.setup = block.setup;
+  if (has(block, "devices")) candidate.devices = block.devices;
   candidate.apiVersion = key;
   const r = validateManifestObject(candidate, opts);
   if (!r.ok) return `${r.field}: ${r.message}`;
@@ -697,6 +754,7 @@ function enhance(json, key, block, current, opts, exports) {
     slot: has(block, "slot") ? r.manifest.slot : current.slot,
     openFromRoutes: has(block, "openFrom") ? r.manifest.openFromRoutes : current.openFromRoutes,
     setup: has(block, "setup") ? r.manifest.setup : current.setup,
+    devices: has(block, "devices") ? r.manifest.devices : current.devices,
     enhancementsApplied: [...current.enhancementsApplied, key],
   };
   // Task 18 (G13): the apiVersion the settings list was read at (the block's key when it carried one); kept out of the manifest's
@@ -845,11 +903,32 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
       if (!seen.has(repo.toLowerCase())) { seen.add(repo.toLowerCase()); bundles.push(repo); }
     }
   }
+  // "bundleVersions" (apiVersion 31, contract.manifest.bundleVersions): owner/name -> minimum version of a bundled plugin; a key not in bundles is ignored.
+  const bv = m.bundleVersions;
+  let bundleVersions = {};
+  if (o.bundleVersions !== undefined && o.bundleVersions !== null) {
+    if (typeof o.bundleVersions !== "object" || Array.isArray(o.bundleVersions)) return bad("bundleVersions", bv.badMessage);
+    if (o.apiVersion < bv.apiVersion) return bad("bundleVersions", bv.apiMessage);
+    const entries = Object.entries(o.bundleVersions);
+    if (entries.length > bv.max) return bad("bundleVersions", bv.badMessage);
+    for (const [key, min] of entries) {
+      const repo = bareRepoOf(key, bv.maxRepoChars);
+      if (repo === null || typeof min !== "string" || !SEMVER.test(min)) return bad("bundleVersions", bv.badMessage);
+      const declared = bundles.find((b) => b.toLowerCase() === repo.toLowerCase());
+      if (declared !== undefined) bundleVersions[declared] = min;
+    }
+  }
   // "catalogOnly": true (Kino 0.9.54, additive: valid at every apiVersion, ignored by older apps) lists titles and plays none:
   // `resolve` is not required, one of its own atLeastOneOf is, and nothing that only serves playback may be declared.
   const co = m.catalogOnly;
   if (o.catalogOnly !== undefined && typeof o.catalogOnly !== "boolean") return bad("catalogOnly", co.notBooleanMessage);
   const catalogOnly = o.catalogOnly === true;
+  // "shareCatalog": false (Kino 0.9.94, additive): opts the plugin out of the catalog data Kino shares; only a boolean.
+  if (o.shareCatalog !== undefined && typeof o.shareCatalog !== "boolean") return bad("shareCatalog", m.shareCatalog.notBooleanMessage);
+  // "catalogLarge": true (additive, an older Kino ignores it): kino.catalog's large limits, only beside the plugin's own `catalog`.
+  const cl = m.catalogLarge;
+  if (o.catalogLarge !== undefined && typeof o.catalogLarge !== "boolean") return bad("catalogLarge", cl.notBooleanMessage);
+  if (o.catalogLarge === true && !caps.includes(cl.requires)) return bad("catalogLarge", cl.needsCatalogMessage);
   // apiVersion 32: a queue is what a player of music or podcasts keeps, so `queue` needs `resolve` (said before the usual rule).
   if (caps.includes(contract.kinoQueue.capability) && !caps.includes("resolve")) return bad("capabilities", contract.kinoQueue.needsResolveMessage);
   if (catalogOnly) {
@@ -1065,6 +1144,8 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
         label, ...(labelEn ? { labelEn } : {}), ...(icon !== null && inMenu ? { icon } : {}), ...(iconFile !== null && inMenu ? { iconFile } : {}), menuOpens, adult: sc.adult === true, settingsIn,
         ...(sc.every !== undefined && sc.every !== null ? { every: sc.every } : {}), opensFrom, ...(settingsButton !== null ? { settingsButton } : {}),
         ...(replaces.length > 0 ? { replaces } : {}),
+        // apiVersion 41: the local page; validate.mjs checks its files on disk (the app's WebScreenParser reads the whole block).
+        ...(o.apiVersion >= m.screen.web.apiVersion && sc.web && typeof sc.web === "object" ? { web: sc.web } : {}),
       };
     }
   }
@@ -1088,7 +1169,9 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
         elements.push({ id: e.id, kind: e.kind, mode: e.mode });
       }
       if (new Set(elements.map((e) => e.id)).size !== elements.length) return bad("slot", P.duplicateIdMessage);
-      slot = { elements, hasFixed: elements.some((e) => e.mode === "fixed") };
+      // apiVersion 38: where it is drawn; absent, empty or only unknown values mean the TV, duplicates collapse.
+      const known = o.apiVersion >= P.surfaces.apiVersion && Array.isArray(o.slot.surfaces) ? [...new Set(o.slot.surfaces.filter((v) => P.surfaces.values.includes(v)))] : [];
+      slot = { elements, hasFixed: elements.some((e) => e.mode === "fixed"), surfaces: known.length ? known : [...P.surfaces.default] };
     }
   }
   // apiVersion 20: the screen routes other plugins' cards may open (PluginManifest.kt openFromRoutes). They are this plugin's own
@@ -1203,7 +1286,7 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
   // A themes-only plugin (no capabilities) reaches nothing: it needs no host and no url setting. Nor does a screen-only consumer
   // (apiVersion 20, owner decision: contract.protocol.screenOnlyConsumer): it is no source, and with no host its fetch is refused
   // unless it declares fetchHosts "any" or a url setting.
-  if (hosts.length === 0 && !(themesOnly && caps.every((c) => c === "screen") && (o.settings || []).length === 0) && !(providesOnly && (o.settings || []).length === 0) && !isScreenOnlyConsumer(o) && !(o.settings || []).some((x) => x.type === "url" || (x.type === "list" && Array.isArray(x.fields) && x.fields.some((f) => f.type === "url")))) {
+  if (hosts.length === 0 && !(themesOnly && caps.every((c) => c === "screen") && (o.settings || []).length === 0) && !(providesOnly && (o.settings || []).length === 0) && !isScreenOnlyConsumer(o) && !isWebGame(o) && !(o.settings || []).some((x) => x.type === "url" || (x.type === "list" && Array.isArray(x.fields) && x.fields.some((f) => f.type === "url")))) {
     return bad("hosts", 'The "hosts" field can only be empty if the plugin has a setting of type "url"');
   }
   // apiVersion 11, `externalResolver`: the app a plugin hands its `external` answers to and the ways to get it (ManifestParser.parseExternalResolver).
@@ -1240,6 +1323,12 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
     pluginStore = parseStoreBlock(o[contract.kinoStore.field]);
     if (!pluginStore) return bad(contract.kinoStore.field, contract.kinoStore.badMessage);
   }
+  // apiVersion 42, `devices` (ManifestParser.devicesOf): the platforms the plugin is for; ignored below it.
+  let devices = null;
+  if (o.apiVersion >= m.devices.apiVersion && has(o, "devices")) {
+    devices = devicesOf(o.devices);
+    if (!devices) return bad("devices", m.devices.badMessage);
+  }
   // Judged on what the app honours: below its apiVersion a field is ignored, so it forbids nothing there.
   if (catalogOnly) {
     const playback = { streamHosts: streamHostsAny, browser: browser && !browserPages };
@@ -1256,13 +1345,28 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
   if (recommends.length) out.recommends = recommends; else delete out.recommends;
   // The parsed `bundles` (apiVersion 31), as written; none when it declares none.
   if (bundles.length) out.bundles = bundles; else delete out.bundles;
+  if (Object.keys(bundleVersions).length) out.bundleVersions = bundleVersions; else delete out.bundleVersions;
   // Task 8q: the parsed jobs (labels scrubbed, options sorted); none below apiVersion 14 or without `schedule`.
   if (o.apiVersion >= contract.kinoJobs.apiVersion) out.jobs = jobs; else delete out.jobs;
   // apiVersion 15: the parsed `pluginStore` block ({ mode, name }); none without the capability.
   if (pluginStore) out.pluginStore = pluginStore; else delete out.pluginStore;
   // `signature` only where the app reads it (apiVersion 5+): an ignored one is dropped, as the app drops it.
   if (!signed) delete out.signature;
+  // apiVersion 42: the parsed `devices` (Kino's order), null = every platform; an ignored one (below 42) is null too.
+  out.devices = devices;
   return { ok: true, manifest: out };
+}
+
+/** ManifestParser.devicesOf: a non-empty list of different known devices (contract.manifest.devices.values), in that order, or null. */
+export function devicesOf(v) {
+  const known = contract.manifest.devices.values;
+  if (!Array.isArray(v) || v.length === 0 || new Set(v).size !== v.length || !v.every((d) => known.includes(d))) return null;
+  return known.filter((d) => v.includes(d));
+}
+
+/** PluginManifest.availableOn: whether the parsed manifest [m] is for a device of [kind] ("phone", "tv" or "desktop"). */
+export function availableOn(m, kind) {
+  return !m.devices || m.devices.includes(kind);
 }
 
 /** The functions of the `pluginStore` capability (contract.kinoStore): storeSync, and a live store's storeList and storeSearch. */
@@ -2029,11 +2133,11 @@ function items(list, max, ctx, drop) {
  * The app's PluginOutput.screenItems: the items of a plugin screen's title components (apiVersion 14 allows every item
  * kind and `adult`), read by the same item parser as `home` rows, with its drop lines; at most [max].
  */
-export function screenItems(list, max, drop, allowSeries = true, allowOrigin = false) {
+export function screenItems(list, max, drop, allowSeries = true, allowOrigin = false, imageRefs = false) {
   // A poster or backdrop follows the Home rule (imageVerdict: http or https on a public host, never the home network), so an IPTV
   // panel's http channel logo shows (additive, contract.manifest.screen.httpImages; https only before); a refused one is blank and
   // Kino's placeholder shows. The node's headers never go with an http picture.
-  return items(list, max, { allowSeries, allowLive: true, allowAudio: true, allowAdult: true, servers: [], allowOrigin }, drop);
+  return items(list, max, { allowSeries, allowLive: true, allowAudio: true, allowAdult: true, servers: [], allowOrigin, imageRefs }, drop);
 }
 
 /**
@@ -2191,6 +2295,77 @@ function upNextAnswer(value, drop, servers, imageRefs) {
   if (Array.isArray(value)) drop('upNext: a bare array is read as nothing: answer { "tracks": [...] }');
   if (found.dropped) drop(`upNext: ${found.dropped} track${found.dropped === 1 ? "" : "s"} dropped (no valid ref, or beyond ${contract.kinoQueue.maxPerCall})`);
   return found;
+}
+
+const WIDGET_TEXT_SCRUB = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const widgetText = (v) => (typeof v === "string" ? v.replace(/\n/g, " ").replace(WIDGET_TEXT_SCRUB, "").replace(/ {2,}/g, " ").trim() || null : null);
+
+/** An https picture of at most maxImageUrlChars characters on a host the plugin declares, or null (PluginHomeWidget.imageOf). */
+function widgetImage(v, hosts) {
+  const W = contract.kinoHomeWidget;
+  if (typeof v !== "string" || v.length > W.maxImageUrlChars) return null;
+  let u;
+  try { u = new URL(v); } catch { return null; }
+  if (u.protocol !== "https:" || u.username || u.password) return null;
+  return hostMatches(u.hostname, hosts) ? v : null;
+}
+
+/**
+ * What the app keeps of a `widget()` answer (PluginHomeWidget.parse): `{ title, items }` with at most maxItems items; an item that breaks a
+ * rule is dropped (said), a heading that does is replaced by the plugin's name; an answer that is not an object, or has no `items` list, fails.
+ */
+function homeWidgetAnswer(value, drop, manifest) {
+  const W = contract.kinoHomeWidget;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("widget() must answer an object { title, items }");
+  let title = widgetText(value.title);
+  if (title === null || title.length > W.maxTitleChars) {
+    title = String(manifest.name ?? "").slice(0, W.maxTitleChars);
+    drop(`widget: title missing or over ${W.maxTitleChars} characters, the plugin's name stands in`);
+  }
+  if (!Array.isArray(value.items)) throw new Error("widget: items is not a list");
+  const idRule = new RegExp(W.idPattern);
+  const items = [];
+  const seen = new Set();
+  let over = false;
+  value.items.forEach((e, i) => {
+    if (items.length >= W.maxItems) { if (!over) { over = true; drop(`widget: items beyond ${W.maxItems} dropped`); } return; }
+    const no = (why) => drop(`widget: item #${i} ${why}, dropped`);
+    if (e === null || typeof e !== "object" || Array.isArray(e)) return no("is not an object");
+    const t = widgetText(e.title);
+    if (t === null || t.length > W.maxItemTitleChars) return no(`needs a title of 1 to ${W.maxItemTitleChars} characters`);
+    if (typeof e.ref !== "string" || e.ref.length < 1 || e.ref.length > W.maxRefChars) return no(`needs a ref of 1 to ${W.maxRefChars} characters`);
+    if (!W.itemKinds.includes(e.kind)) return no(`kind is not one of ${W.itemKinds.join(", ")}`);
+    if (e.adult === true) return no("is 18+ (the widget never shows 18+ content)");
+    const caps = manifest.capabilities ?? [];
+    if (e.kind === "series" && !caps.includes("episodes")) return no("kind series needs the episodes capability");
+    if (e.kind === "live" && !(manifest.apiVersion >= o().liveKindApiVersion)) return no("kind live needs a higher apiVersion");
+    if ((e.kind === "music" || e.kind === "podcast") && !(manifest.apiVersion >= o().audioKindApiVersion)) return no(`kind ${e.kind} needs a higher apiVersion`);
+    let subtitle = null;
+    if ("subtitle" in e) {
+      subtitle = widgetText(e.subtitle);
+      if (subtitle === null || subtitle.length > W.maxSubtitleChars) return no(`subtitle must be 1 to ${W.maxSubtitleChars} characters`);
+    }
+    let image = null;
+    if ("image" in e) {
+      image = widgetImage(e.image, manifest.hosts ?? []);
+      if (image === null) return no("image must be an https picture on a host the plugin declares");
+    }
+    let backdrop = null;
+    if ("backdrop" in e) {
+      backdrop = widgetImage(e.backdrop, manifest.hosts ?? []);
+      if (backdrop === null) return no("backdrop must be an https picture on a host the plugin declares");
+    }
+    let id = `w${i}`;
+    if ("id" in e) {
+      if (typeof e.id !== "string" || !idRule.test(e.id)) return no("id is not a card id");
+      id = e.id;
+    }
+    if (seen.has(id)) return;
+    seen.add(id);
+    items.push({ title: t, ...(subtitle !== null ? { subtitle } : {}), ...(image !== null ? { image } : {}), ref: e.ref, kind: e.kind, id, ...(backdrop !== null ? { backdrop } : {}) });
+  });
+  if (!items.length) drop("widget: no item holds");
+  return { title, items };
 }
 
 function episodes(value, drop, servers, imageRefs = false) {
@@ -2457,6 +2632,23 @@ export function lyricsAnswer(value, drop = () => {}) {
     return null;
   }
   const whole = (v) => typeof v === "number" && Number.isInteger(v) && Math.abs(v) <= 1e15;
+  /** The line's words when `words` is an array that is all valid and spells [text]; else undefined (one drop message when it was an array). */
+  const wordsOf = (e, text, i) => {
+    if (!Array.isArray(e.words)) return undefined;
+    const bad = (why) => { drop(`lyrics: line ${i}: the words were dropped (${why})`); return undefined; };
+    if (e.words.length < 1 || e.words.length > c.maxWordsPerLine) return bad(`expected 1 to ${c.maxWordsPerLine} words`);
+    const out = [];
+    let prev = 0;
+    for (const [j, w] of e.words.entries()) {
+      if (w === null || typeof w !== "object" || Array.isArray(w)) return bad(`word ${j} is not an object`);
+      if (!whole(w.ms) || w.ms < prev) return bad(`word ${j}: ms must be a whole number, not below the previous word's`);
+      const t = lyricsClean(typeof w.text === "string" ? w.text : "").replace(/\n/g, " ");
+      if (!t.trim()) return bad(`word ${j}: the text is empty`);
+      out.push({ ms: w.ms, endMs: whole(w.endMs) && w.endMs > w.ms ? w.endMs : null, text: t });
+      prev = w.ms;
+    }
+    return out.map((x) => x.text).join("").trim() === text ? out : bad("they do not spell the line");
+  };
   const lines = [];
   if (Array.isArray(value.synced)) {
     let last = -1;
@@ -2467,7 +2659,11 @@ export function lyricsAnswer(value, drop = () => {}) {
       const text = lyricsClean(typeof e.text === "string" ? e.text : "").replace(/\n/g, " ").trim().slice(0, c.maxLineChars).trim();
       if (!text) { drop(`lyrics: line ${i}: the text is empty`); continue; }
       if (e.ms < last) { drop(`lyrics: line ${i} is out of order`); continue; }
-      lines.push({ ms: e.ms, text });
+      const line = { ms: e.ms, text };
+      if (whole(e.endMs) && e.endMs > e.ms) line.endMs = e.endMs;
+      const words = wordsOf(e, text, i);
+      if (words) line.words = words;
+      lines.push(line);
       last = e.ms;
     }
   }
@@ -2525,13 +2721,20 @@ export function segmentSkip(segments) {
  * track and wins over a `url` on the same entry: it needs `format` vtt or srt and at most maxSubtitleTextBytes UTF-8 bytes or it is
  * dropped, and its url is "" (no host check). Any other entry stays or goes by [sideOk] on its url, as before.
  */
+/** A subtitle's `format` as the app's PluginOutput.subtitleFormat reads it: vtt/srt/ass/ssa in any case ("VTT"), "WebVTT" as vtt; else "". */
+function subtitleFormat(f) {
+  const v = typeof f === "string" ? f.trim().toLowerCase().replace(/^web/, "") : "";
+  return ["vtt", "srt", "ass", "ssa"].includes(v) ? v : "";
+}
+
 function streamSubtitles(value, sideOk) {
   const out = [];
   for (const s of (Array.isArray(value) ? value : []).slice(0, o().maxSubtitles)) {
     if (s && typeof s.text === "string" && s.text.trim()) {
-      if ((s.format !== "vtt" && s.format !== "srt") || Buffer.byteLength(s.text, "utf8") > o().maxSubtitleTextBytes) continue;
+      const format = subtitleFormat(s.format);
+      if ((format !== "vtt" && format !== "srt") || Buffer.byteLength(s.text, "utf8") > o().maxSubtitleTextBytes) continue;
       const lang = typeof s.lang === "string" || typeof s.lang === "number" ? String(s.lang).trim().slice(0, 20) : "";
-      out.push({ lang: lang || "und", url: "", format: s.format, text: s.text });
+      out.push({ lang: lang || "und", url: "", format, text: s.text });
     } else if (sideOk(s && s.url, "the subtitle")) out.push(s);
   }
   return out;
@@ -2553,7 +2756,8 @@ function subtitleTracks(value, { manifest, servers }, drop) {
     if (out.some((t) => t.url === s.url)) continue;
     const text = (v, max) => (typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, max) : "");
     const track = { lang: text(s.lang, 20) || "und", url: s.url };
-    if (s.format === "vtt" || s.format === "srt") track.format = s.format;
+    const format = subtitleFormat(s.format);
+    if (format) track.format = format;
     const label = text(s.label, o().maxSubtitleLabelChars);
     if (label) track.label = label;
     if (s.translated === true) track.translated = true;
@@ -2686,7 +2890,7 @@ function stream(value, { manifest, servers, allowDrm, liveChannel = false, inlin
     if (allowed && hls) portable = { url: u, mime: "application/x-mpegURL" };
     else drop("resolve: portable dropped (it needs an HLS url that passes the same host rules as url)");
   }
-  const { signing: _signing, signContext: _signContext, alternateHosts: _alternateHosts, alternatives: _alternatives, label: _label, portable: _portable, ...rest } = value;
+  const { signing: _signing, signContext: _signContext, alternateHosts: _alternateHosts, alternatives: _alternatives, label: _label, portable: _portable, startAtMs: _startAtMs, ...rest } = value;
   if (labels) {
     const label = labelOf(value, "resolve: label", drop);
     if (label) rest.label = label;
@@ -2703,6 +2907,8 @@ function stream(value, { manifest, servers, allowDrm, liveChannel = false, inlin
     }
   }
   if (skip) out.skip = skip; else delete out.skip;
+  // apiVersion 37 (PluginOutput.START_AT_MS_FIELD): a live channel's start position in ms; read outside `rest` so a bad value never slips through.
+  if (liveChannel && Number.isInteger(value.startAtMs) && value.startAtMs > 0 && value.startAtMs <= o().startAtMs.max) out.startAtMs = value.startAtMs;
   const media = mediaOf(value.media);
   if (media) out.media = media; else delete out.media;
   if (portable) out.portable = portable;
@@ -3709,6 +3915,8 @@ export function checkOutput(fn, value, manifest, servers = [], { liveChannel = f
     case "episodes": return { value: episodes(parsed, drop, servers, ctx.imageRefs), drops };
     // apiVersion 32's queue: what the app's PluginUpNextSource keeps of an upNext answer.
     case contract.kinoQueue.exports.upNext: return { value: upNextAnswer(parsed, drop, servers, ctx.imageRefs), drops };
+    // apiVersion 35, additive: what the app keeps of a widget() answer (PluginHomeWidget.parse).
+    case contract.kinoHomeWidget.export: return { value: homeWidgetAnswer(parsed, drop, manifest), drops };
     // imageSource (apiVersion 13): what the app keeps of an image answer, or the reason it shows the placeholder.
     case "image": return { value: imageAnswer(parsed), drops };
     // Widevine is the `drm` capability (apiVersion 2 by the manifest rules): without it every DRM-shaped key refuses the stream.
@@ -3796,6 +4004,13 @@ export function isScreenOnlyConsumer(o) {
   if (caps.length === rule.capabilities.length && rule.capabilities.every((c) => caps.includes(c))) return true;
   // apiVersion 31 (rule.extrasApiVersion): screen plus some of rule.extras (schedule, manage) is one too.
   return o.apiVersion >= rule.extrasApiVersion && caps.includes("screen") && caps.every((c) => c === "screen" || rule.extras.includes(c));
+}
+
+/** A local screen.web page (apiVersion 41) whose capabilities are exactly contract.manifest.screen.web.noHostsCapabilities reaches nothing: it may declare `"hosts": []` (ManifestParser.isWebGame). */
+function isWebGame(o) {
+  const w = contract.manifest.screen.web;
+  return o.apiVersion >= w.apiVersion && !!o.screen?.web && typeof o.screen.web === "object" && Array.isArray(o.capabilities) &&
+    new Set(o.capabilities).size === w.noHostsCapabilities.length && w.noHostsCapabilities.every((c) => o.capabilities.includes(c));
 }
 
 /** A non-empty `provides` object (the raw shape; the blocks are validated properly by protocol.mjs). */

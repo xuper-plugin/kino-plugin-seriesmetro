@@ -36,7 +36,7 @@ export const ANCHORS = {
   radioGroup: "radio-group", slider: "slider", chips: "chips", tabs: "tab-bar", emptyState: "empty-state", errorState: "error-state",
   titleCard: "title-card", titleRail: "title-rail", titleGrid: "title-grid", heroCard: "hero-card", popup: "popup", form: "form",
   settings: "settings", banner: "banner", accordion: "accordion", skeleton: "skeleton", qr: "qr", stepper: "number-stepper",
-  table: "table", tr: "table-row", td: "table-cell", steps: "steps", pages: "pages",
+  table: "table", tr: "table-row", td: "table-cell", steps: "steps", pages: "pages", video: "video",
   fab: "floating-action-button", listTile: "list-tile", avatar: "circle-avatar", pageView: "page-view",
   scaffold: "scaffold", appBar: "app-bar", navigationBar: "navigation-bar",
 };
@@ -115,7 +115,7 @@ export const PROPS = {
     [S.textTime.formatField, codes(S.textTime.formats, " \\| "), code(S.textTime.formats[0]), `\`relative\` («hace 2 min», rewritten every ${S.textTime.refreshMs / 60000} minute while shown, no call to you), \`clock\` («18:42», the device's 12/24 h) or \`countdown\` («0:42» left, every second, «0:00» once reached)`],
   ],
   image: [
-    ["url", "URL", "required without `fallback`", `a public https host (no declaration needed), http on a public host where \`kino.screen.httpImages\` ([http pictures](#http-pictures)), or \`data:image/png|jpeg|webp|gif;base64,…\` of at most ${n(S.dataImage.maxChars)} characters (a picture you hold yourself, such as a book's cover; an older Kino draws the fallback); with a \`fallback\`, no \`url\` draws the fallback (an empty or refused one too, logged)`],
+    ["url", "URL", "required without `fallback`", `a public https host (no declaration needed), http on a public host where \`kino.screen.httpImages\` ([http pictures](#http-pictures)), or \`data:image/png|jpeg|webp|gif;base64,…\` of at most ${n(S.dataImage.maxChars)} characters (a picture you hold yourself, such as a book's cover; an older Kino draws the fallback); with a \`fallback\`, no \`url\` draws the fallback (an empty or refused one too, logged). Since Kino 0.9.100 (with \`imageSource\`) it also accepts a [plugin image reference](README.md#images-from-the-plugin-imagesource-apiversion-13): the same rules as a classic row, the node's \`headers\` do not apply to it, and an older Kino drops the whole node (not just the picture) unless it has a \`fallback\`, so give it a \`fallback\`, or check \`kino.appVersion\` (0.9.100 or later) before sending references.`],
     ["alt", "string", "none", "what a screen reader says (`altEn` the English one)"],
     ["aspect", "`16:9` \\| `2:3` \\| `1:1` \\| `banner` \\| `w:h`", "the picture's own", "the box's shape; `w:h` is any width over height from 0.2 to 5, like `1.4:1` or `900:1300`"],
     ["fit", "`cover` \\| `contain` \\| `width`", "`cover`", "how the picture sits in its box: `cover` fills and crops, `contain` shows all of it, `width` takes the width and the picture's own height (the `aspect`, or 2:3, holds its place until it loads)"],
@@ -202,20 +202,20 @@ export const PROPS = {
     ["icon", "a Kino icon name", "Kino's", ""],
   ],
   titleCard: [
-    ["item", "`KinoItem`", "required", "the shape a `home` row returns (`id`, `ref`, `title`, `kind`, `poster`...); a series needs your `episodes` capability; `poster` and `backdrop` https, or http on a public host where `kino.screen.httpImages` ([http pictures](#http-pictures))"],
+    ["item", "`KinoItem`", "required", "the shape a `home` row returns (`id`, `ref`, `title`, `kind`, `poster`...); a series needs your `episodes` capability; `poster` and `backdrop` https, or http on a public host where `kino.screen.httpImages` ([http pictures](#http-pictures)); since Kino 0.9.100 each also accepts a [plugin image reference](README.md#images-from-the-plugin-imagesource-apiversion-13) (`imageSource`)"],
     SIZE,
     ["headers", "`{ Referer?, User-Agent? }`", "none", "additive, no new apiVersion (Kino 0.9.83): the request headers every https picture of the node is asked with (each item's poster and backdrop, the hero's image and logo; never an http one), the same rules as an `Image`'s [headers](#image-headers)"],
   ],
   titleRail: [
     ["title", "string", "required", "the row's heading (`titleEn`)"],
-    ["items", "`KinoItem[]`", "required", `1 to ${L.maxListItems} (${L.maxFlatTitles} when drawn all at once)`],
+    ["items", "`KinoItem[]`", "required", `1 to ${L.maxListItems} (${L.maxFlatTitles} when drawn all at once); each item's \`poster\` and \`backdrop\` also accept a [plugin image reference](README.md#images-from-the-plugin-imagesource-apiversion-13) (Kino 0.9.100, \`imageSource\`)`],
     ["ref", "string", "none", `with it, the row's «Ver más» opens your \`browse\` (at most ${n(L.maxRefChars)} characters)`],
     SIZE,
     ["headers", "`{ Referer?, User-Agent? }`", "none", "additive, no new apiVersion (Kino 0.9.83): the request headers every https picture of the node is asked with (each item's poster and backdrop, the hero's image and logo; never an http one), the same rules as an `Image`'s [headers](#image-headers)"],
     ...paging(),
   ],
   titleGrid: [
-    ["items", "`KinoItem[]`", "required", `1 to ${L.maxListItems} (${L.maxFlatTitles} when drawn all at once)`],
+    ["items", "`KinoItem[]`", "required", `1 to ${L.maxListItems} (${L.maxFlatTitles} when drawn all at once); each item's \`poster\` and \`backdrop\` also accept a [plugin image reference](README.md#images-from-the-plugin-imagesource-apiversion-13) (Kino 0.9.100, \`imageSource\`)`],
     ["columns", `1 to ${L.maxGridColumns}`, "`3`", ""],
     ["headers", "`{ Referer?, User-Agent? }`", "none", "additive, no new apiVersion (Kino 0.9.83): the request headers every https picture of the node is asked with (each item's poster and backdrop, the hero's image and logo; never an http one), the same rules as an `Image`'s [headers](#image-headers)"],
     ...paging(),
@@ -223,8 +223,8 @@ export const PROPS = {
   heroCard: [
     ["title", "string", "required", "`titleEn` the English one"],
     ["text", "string", "none", "`textEn`"],
-    ["image", "URL", "none", "a public https picture, or http on a public host where `kino.screen.httpImages` ([http pictures](#http-pictures))"],
-    ["logo", "URL", "none", "additive, no new apiVersion: a title's logo (a public picture, as `image`) drawn where the title's text is, when it loads; the text still names it for a screen reader and shows when the logo cannot"],
+    ["image", "URL", "none", "a public https picture, or http on a public host where `kino.screen.httpImages` ([http pictures](#http-pictures)); since Kino 0.9.100 also a [plugin image reference](README.md#images-from-the-plugin-imagesource-apiversion-13) (`imageSource`)"],
+    ["logo", "URL", "none", "additive, no new apiVersion: a title's logo (a public picture, as `image`) drawn where the title's text is, when it loads; the text still names it for a screen reader and shows when the logo cannot. Since Kino 0.9.100 (with `imageSource`) it also accepts a [plugin image reference](README.md#images-from-the-plugin-imagesource-apiversion-13)."],
     ["headers", "`{ Referer?, User-Agent? }`", "none", "additive, no new apiVersion (Kino 0.9.83): the request headers every https picture of the node is asked with (each item's poster and backdrop, the hero's image and logo; never an http one), the same rules as an `Image`'s [headers](#image-headers)"],
     ["buttons", "button nodes", "none", `at most ${L.maxHeroButtons}`],
     ["h", "a size of the scale", "Kino's (240 dp, 320 on a TV)", "additive, no new apiVersion: the banner's height; a per-size map works (`{ compact: 200, expanded: 240 }`)"],
@@ -329,12 +329,17 @@ export const PROPS = {
     ["progress", "`segments` \| `bar` \| `none`", "`segments`", `Kino's bar over the pages: one segment a page (up to ${S.pagesNode.maxChildren} pages), one thin bar or none (up to ${S.pagesNode.longMaxChildren} pages: a chapter, not a story)`],
     ["reverse", "boolean", "`false`", "right to left, page 0 at the right: a swipe to the left turns to the next page, and on a TV so does Left (manga)"],
   ],
+  video: [
+    ["source", "`{ channel }` \\| `{ ref }`", "none (idle)", `\`channel\`: one of your own live channels' code (1 to ${S.video.channelMax} characters); \`ref\`: one of your own titles or episodes (1 to ${S.video.refMax}); both, or any other shape, drops the node`],
+    ["aspect", "`16:9` \\| `2:3` \\| `1:1` \\| `banner` \\| `w:h`", "`16:9`", "the player's shape, as the `Image`'s"],
+  ],
   scaffold: [
     ["appBar", "an `AppBar`", "none", "pinned at the top of your area, under Kino's own title bar (never replacing or covering it)"],
     ["body", NODE, "required", "the bounded height left: a `ListView` or a scroll in it scrolls itself while the bars stay"],
     ["floatingActionButton", "a `FloatingActionButton`", "none", "above the bottom bar"],
     ["bottomNavigationBar", "a `NavigationBar`", "none", "at the bottom"],
     ["onBack", ACTION, "none", `apiVersion ${S.scaffold.backApiVersion}: Back sends this to you instead of leaving (Flutter's \`PopScope\` with \`canPop: false\`); no \`go\`; a failed or timed-out call, or a second Back meanwhile, closes the screen`],
+    [S.scaffoldImmersive.field, "boolean", "`false`", `apiVersion 35, the root's only (check \`caps\` has \`"immersive"\`): Kino draws no title bar, your tree runs edge to edge (keep clear of the context's \`insets\`) and Kino ALWAYS draws its own ${S.scaffoldImmersive.floatingCloseDp} dp floating Close at the top end; draw none yourself, keep the top band dark and the top end free; \`mergeWithKinoBar\` is ignored, your notices bell is hidden`],
   ],
   appBar: [
     ["title", "string or a node", "none", `a string (\`titleEn\` its twin) is read as a heading; or, Flutter's way, any node (a \`TabBar\`, a \`Row\` of buttons...; at most ${S.scaffold.maxAppBarTitleNodes} nodes) in the room left of the actions`],
@@ -436,6 +441,8 @@ const COMMON = [
   [S.tooltip.field, "string", "none", `a node that does something: Kino's hint (\`tooltipEn\`), at most ${S.tooltip.maxChars} characters; never essential information ([tooltip](#tooltip))`],
   [S.enabledAt.field, "epoch ms", "none", "a button, a `FloatingActionButton`, a card or a `ListTile` with `onTap`: off until that time on the device's clock, then on by itself, no call to you ([text with a time](#text-time))"],
   [S.canRequestFocus.field, "boolean", "`false`", "any node: on the TV a D-pad stop where the remote rests to read it (Kino's row look, no press); ignored where the node takes focus already and on the phone ([shared properties](#shared-properties))"],
+  [S.focusDetails.dataField, "object", "none", `apiVersion 35, a node that takes focus (check \`caps\` has \`"focusDetails"\`): \`{ ${S.focusDetails.dataFields.join("?, ")}? }\`, what Kino puts in the \`focusSlot\` nodes while this one holds the D-pad focus, with no call to you (a field left out keeps what the slot showed)`],
+  [S.focusDetails.slotField, Object.keys(S.focusDetails.slots).map((k) => `\`"${k}"\``).join(" \\| "), "none", "apiVersion 35: an `Image` (`backdrop`, cross-fades in), a `Text` (`title`, `subtitle`) or a button (`play`: sends `go.play { ref, kind, id, title }` from the focused data) that shows the focused node's `focusData`"],
   [S.pressBudget.loadingField, "boolean", "`false`", "a button, a `FloatingActionButton`, a card or a `ListTile` with `onTap`: Kino's busy look (a spinner, no press, read as busy); Kino also draws it on the node pressed while its call runs long ([busy and slow presses](#busy))"],
 ];
 
@@ -492,6 +499,7 @@ const ANSWER_TEXT = {
   config: `your settings to write, at most ${L.maxConfigKeys} keys ([bind and config](#bind-and-config))`,
   ui: `local operations (at most ${L.maxUiOps}); an \`open\` waits for the tree the answer asks for`,
   enableJob: `a job id, apiVersion ${contract.kinoJobs.manifest.enableJobApiVersion}: turns on Kino's own row of that job, only after the person's tap; no answer turns it off`,
+  stream: `{ key, request: { url, method?, headers?, body? }, format: "sse", pick: "a.b", done, timeoutMs? } (additive, \`caps.includes("stream")\`): Kino reads the request's SSE into the Text with that key, live, and ends with the event \`done\`; only after the person's tap or submit, one at a time. Instead of \`request\`/\`format\`/\`pick\` it may carry \`door: { alias, call, arg? }\` (\`caps.includes("doorStream")\`): another plugin's stream call (see [Stream calls](README.md#plugins-that-use-each-other-provides-consumes-apiversion-20)): Kino asks the provider for the request, runs it under the provider's hosts and never shows it to you; a refusal ends as \`done\` with \`error: "door"\` and \`status\` the code`,
   share: `\`{ key }\`, apiVersion ${S.shareAnswer.fromApiVersion}: that node as an image in the system share sheet ([Sharing an image](#share)); only the answer to the person's tap or submit`,
 };
 
@@ -516,6 +524,9 @@ const GO_FIELDS = {
   uninstallPlugin: `\`{ uninstallPlugin: { ${S.goUninstallPlugin.fields.join(", ")} } }\``,
   applyImageTheme: `\`{ applyImageTheme: { ${S.goApplyImageTheme.fields.join(", ")} } }\``,
   plugin: `\`{ plugin: { ${S.goPlugin.fields.join(", ")} } }\``,
+  episode: `\`{ episode: { ${S.goEpisode.fields.join(", ")} } }\``,
+  addShortcut: "`{ addShortcut: true }`",
+  adultUnlock: "`{ adultUnlock: true }`",
   setExperience: `\`{ setExperience: ${S.goSetExperience.words.map((w) => `"${w}"`).join(" | ")} }\``,
 };
 const GO_OPENS = {
@@ -529,10 +540,13 @@ const GO_OPENS = {
   close: "closes the screen",
   screen: `this plugin's own screen at \`route\` (at most ${L.maxGoRouteChars} characters) with \`args\` (at most ${n(L.maxGoArgsBytes)} bytes)`,
   titleByIds: "Kino's own title page for TMDB or IMDb ids, with every source the person has",
+  episode: "one chapter (`season`, `episode`) of another plugin's series, named by its `origin` (`owner/repo`) and its own series `ref`",
   url: "an https link in the browser, after Kino's own sheet (a QR code on a TV)",
   copy: `Kino copies \`text\` (at most ${S.goCopy.maxTextChars} characters, ${S.goCopy.maxLines} lines) and shows its own «Copiado» toast; a TV cannot`,
   liveChannel: "tunes the player to an En vivo provider's channel (only for a plugin whose player tab joins live channels)",
   syncProvider: "Kino's sync-provider settings (Ajustes ▸ Conectar ▸ Proveedor), where the person picks this plugin (only for a plugin with `syncProvider`)",
+  addShortcut: "Android's launcher pins a shortcut to this plugin on the phone's home screen (its name and icon; a tap opens Kino on its screen); the launcher's own dialog is the person's yes",
+  adultUnlock: "Kino's own 18+ code prompt (Home's padlock's); the plugin reads the result as `adultsUnlocked` in its context",
   relinkTelegram: "Kino's own «Reautenticar Telegram» screen, to re-validate this device with Telegram (only for a plugin with `identity`)",
   useTheme: "turns on one of this plugin's own `appThemes` as Apariencia does, or back to Kino's theme with `theme: null`; Kino shows its own toast",
   setExperience: "asks for the light or the full experience of the whole app; Kino asks the person first and changes nothing without their yes",
@@ -548,7 +562,7 @@ const goFrom = (g) => g === "relinkTelegram" ? `only the person's own ${S.goUrl.
   : g === "installPlugin" ? `only the person's own ${S.goUrl.fromTriggers.join(" or ")} on your screen, from apiVersion ${S.goInstallPlugin.apiVersion}`
   : g === "setExperience" ? `only the person's own ${S.goUrl.fromTriggers.join(" or ")} on your screen, from apiVersion ${S.goSetExperience.apiVersion}`
   : g === "useTheme" ? `only the person's own ${S.goUrl.fromTriggers.join(" or ")} on your screen, from apiVersion ${S.goUseTheme.apiVersion}`
-  : g === "titleByIds" || g === "url" || g === "copy" || g === "liveChannel" || g === "syncProvider"
+  : g === "titleByIds" || g === "url" || g === "copy" || g === "liveChannel" || g === "syncProvider" || g === "episode" || g === "addShortcut" || g === "adultUnlock"
   ? `only the person's own ${S.goUrl.fromTriggers.join(" or ")}`
   : g === "screen" ? "a tap or an answer, `open`'s included" : "a tap or an event's answer (never `open`'s, a timer's or an `onClose`'s)";
 
@@ -565,13 +579,19 @@ const LIMIT_TEXT = {
   maxPatternRepeat: "largest count in a pattern", maxPatternStates: "steps of a pattern once counts are expanded",
   maxPatternFields: "patterns one submit runs", maxPatternCompileWork: "units of work to read one pattern",
   maxPatternMatchWork: "matcher steps one submit runs", minTimerMs: "shortest timer, ms", maxTimerMs: "longest timer, ms",
-  maxTimers: "timers per screen", timerMaxFailures: "failures in a row that switch a timer off",
+  maxTimers: "timers per screen", timerMaxFailures: "failures in a row that switch a timer off", steadyRestDivisor: "a `steady` timer rests max(`ms`, tick time / this)",
   toastMinMs: "shortest toast, ms", toastMaxMs: "longest toast, ms", toastDefaultMs: "a toast's default, ms",
   timerConfigWriteIntervalMs: "ms between two writes of one setting from a timer", maxQrChars: "characters of a `QrImage` value",
   maxStepperDecimals: "decimals of a `NumberStepper`", maxStepperAbs: "largest `NumberStepper` number either way",
   maxSkeletonLines: "lines of a `Skeleton`", maxTableColumns: "columns of a `DataTable`", maxTableRows: "rows of a `DataTable`",
   maxColSpan: "largest `colSpan`", gridColumns: "columns of the twelve-column row", maxGoRouteChars: "characters of a `go.screen` `route`",
   maxGoArgsBytes: "bytes of `go.screen` `args`, as JSON",
+  streamMaxChars: "characters of the text of an answer's `stream`; over it the text is cut and `done` says `too_large`",
+  streamPublishMs: "a `stream`'s text is painted at most this often (ms)",
+  streamTimeoutMs: "a `stream`'s default `timeoutMs`",
+  streamMinTimeoutMs: "a `stream`'s `timeoutMs` is raised to this",
+  streamMaxTimeoutMs: "a `stream`'s `timeoutMs` is lowered to this",
+  lifecycleCloseBudgetMs: "ms the root's `lifecycle.close` call may take after the screen closed (its answer is ignored)",
 };
 
 const VALUE_TYPE = {

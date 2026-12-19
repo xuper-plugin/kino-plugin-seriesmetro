@@ -161,7 +161,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseSlotFrame, slotActionRequest, slotBareContext, slotContext, slotForeignContext, slotLiveContext } from "./slot.mjs";
-import { checkOutput, checkSettingsOutput, contract, featureApiVersion, liveChannelGoOf, liveChannelGoRefusal, syncProviderGoRefusal, markSearchHits, maskSetPasswords, prepareNote, prepareWarnings, readRangeProblem, segmentSkip, STORE_FUNCTIONS, validateManifest } from "./contract.mjs";
+import { allowsImageRefs, checkOutput, checkSettingsOutput, contract, featureApiVersion, liveChannelGoOf, liveChannelGoRefusal, syncProviderGoRefusal, markSearchHits, maskSetPasswords, prepareNote, prepareWarnings, readRangeProblem, segmentSkip, STORE_FUNCTIONS, validateManifest } from "./contract.mjs";
 import { contrast, formatRatio, resolvePalette } from "./palette.mjs";
 import { askImage, askRead, createKino, errorReport, signingLane } from "./kino-shim.mjs";
 import { loadPlugin, missingGlobalLines, scanMissingGlobals } from "./sandbox.mjs";
@@ -174,7 +174,7 @@ import { channelLines, download, guideFor, keepStart, loadPlaylist, summarisePla
 import { jobBudget, jobCaps, jobContext, jobKino, runJob } from "./job.mjs";
 import { createSharedDevices } from "./shared.mjs";
 
-const FUNCTIONS = ["search", "home", "browse", "episodes", "resolve", contract.prepare.export, "migrate", "section", "categories", "subtitles", "track", "segments", "lyrics", "meta", contract.kinoQueue.exports.upNext];
+const FUNCTIONS = ["search", "home", "browse", "episodes", "resolve", contract.prepare.export, "migrate", "section", "categories", "subtitles", "track", "segments", "lyrics", "meta", contract.kinoQueue.exports.upNext, contract.kinoHomeWidget.export];
 // apiVersion 6's settings form: not capabilities, so no capability check; the app runs them even before a required setting is typed.
 const SETTINGS_FUNCTIONS = ["settingsStatus", "action", "validateSettings"];
 // apiVersion 9's player panel: not capabilities either (the manifest's "panel" decides), and Kino calls them with a context.
@@ -204,6 +204,7 @@ const USAGE = "usage: node sdk/run.mjs [--config k=v] [--record f | --replay f] 
   + "       node sdk/run.mjs [--config k=v] <plugin folder> segments <ttID [durationMs] | tmdb:ID season episode [durationMs] | JSON>\n"
   + "       node sdk/run.mjs [--config k=v] <plugin folder> lyrics <title artist [album] [durationMs] | JSON>\n"
   + "       node sdk/run.mjs [--config k=v] <plugin folder> upNext <ref> [title]\n"
+  + "       node sdk/run.mjs [--config k=v] <plugin folder> widget\n"
   + "       node sdk/run.mjs [--config k=v] [--raw] <plugin folder> meta <ttID | tmdb:ID | kitsu:ID | mal:ID | anilist:ID | JSON> [movie|series] [more ids] [lang=xx] [id=<source id>]\n"
   + "       node sdk/run.mjs [--context '<json>'] <plugin folder> <panel <ref> [tab] | panelAction <ref> <key> <press|change|submit|tab|open> ['<value json>'] ['<values json>'] | playerEvent <ref> <type> ['<detail json>']>\n"
   + "       node sdk/run.mjs [--context '<json>'] [--state '<json>'] --screen <plugin folder> panelAction <ref> <name> <press|change|submit> ['<value json>'] ['<arg>']\n"
@@ -437,7 +438,7 @@ async function main() {
   if (SLOT_FUNCTIONS.includes(fn) && !(featureApiVersion(manifest) >= contract.playerSlot.apiVersion && manifest.slot)) return fail(`the manifest does not declare "slot" (apiVersion ${contract.playerSlot.apiVersion}, or an "enhancements" block for it, and the "${contract.playerSlot.capability}" capability with its "slot" block): Kino draws nothing for this plugin`);
   if (fn === "categories" && !(manifest.apiVersion >= contract.output.categories.apiVersion && manifest.capabilities.includes("browse"))) return fail("categories needs apiVersion 6 and the browse capability");
   if ((fn === "storeList" || fn === "storeSearch") && manifest.pluginStore?.mode !== "live") return fail(`${fn} is for a live store: declare "pluginStore": { "mode": "live" } in kino-plugin.json`);
-  const capability = Object.values(LIVE).includes(fn) ? "channels" : STORE_FUNCTIONS.includes(fn) ? contract.kinoStore.capability : fn === "sign" ? "resolve" : fn === contract.prepare.export ? contract.prepare.capability : fn === contract.tracking.export ? contract.tracking.capability : fn === contract.kinoQueue.exports.upNext ? contract.kinoQueue.capability : fn;
+  const capability = Object.values(LIVE).includes(fn) ? "channels" : STORE_FUNCTIONS.includes(fn) ? contract.kinoStore.capability : fn === "sign" ? "resolve" : fn === contract.prepare.export ? contract.prepare.capability : fn === contract.tracking.export ? contract.tracking.capability : fn === contract.kinoQueue.exports.upNext ? contract.kinoQueue.capability : fn === contract.kinoHomeWidget.export ? contract.kinoHomeWidget.capability : fn;
   // `subtitles` may be exported by any plugin without the capability (Kino asks whoever exports it).
   const anyPlugin = contract.capabilities.anyPluginExports.includes(fn);
   if (fn === "meta" && !manifest.capabilities.includes("meta")) return fail(NO_META_CAPABILITY);
@@ -553,7 +554,28 @@ async function main() {
       const answer = await kitScreenCall.run({ press: fn === "screenEvent" && screenEventIsPress(request.event.name, trigger), tick: false }, () => callScreen(plugin, fn, request));
       saveTape();
       if (opts.raw) { process.stdout.write(JSON.stringify(answer === undefined ? null : answer, null, 2) + "\n"); return 0; }
-      return printScreenAnswer(fn, answer, request.context, manifest, writeConfig, fn === "screenEvent" ? { name: request.event.name, trigger } : null);
+      const out = {};
+      const code = printScreenAnswer(fn, answer, request.context, manifest, writeConfig, fn === "screenEvent" ? { name: request.event.name, trigger } : null, out);
+      // KINO_STREAM_SSE=<SSE text>: the stream's whole body, as the app would read it; the plugin gets the `done` event it asks for.
+      if (code === 0 && out.stream && process.env.KINO_STREAM_SSE !== undefined) {
+        let spec = out.stream, refused = null;
+        // stream.door: the provider's export gives the request (its pick), as the app's broker does; a refusal ends as done error "door".
+        if (spec.door) {
+          try {
+            if (!protocol) throw Object.assign(new Error("stream.door needs --provider <folder>"), { code: "provider_missing" });
+            const got = await protocol.caller.streamSpec(spec.door.alias, spec.door.call, spec.door.argJson === null ? undefined : JSON.parse(spec.door.argJson));
+            spec = { ...spec, pick: got.request.pick };
+          } catch (e) { refused = { key: spec.key, text: "", error: "door", status: e?.code ?? "provider_failed" }; }
+        }
+        const end = refused ?? simulateStream(spec, process.env.KINO_STREAM_SSE);
+        stderr(`· simulated stream: ${JSON.stringify(end)}`);
+        const done = fakeScreenEvent(out.stream.done, { arg: end, value: end, state: request.context.state, route: request.context.route, device: request.context.device, lang: request.context.lang, activeTheme: request.context.activeTheme, installed: request.context.installed, caps: request.context.caps, adultsUnlocked: request.context.adultsUnlocked });
+        const next = await kitScreenCall.run({ press: false, tick: false }, () => callScreen(plugin, "screenEvent", { context: request.context, event: done }));
+        saveTape();
+        process.stdout.write(`--- ${out.stream.done}\n`);
+        return printScreenAnswer("screenEvent", next, request.context, manifest, writeConfig, { name: out.stream.done, trigger: "tap" }) || code;
+      }
+      return code;
     }
     if (SLOT_FUNCTIONS.includes(fn)) {
       // Built before the call: a bad argument is the command's fault (exit 2), not the plugin's.
@@ -618,6 +640,11 @@ async function main() {
       stderr(value.tracks.length
         ? `Kino appends ${value.tracks.length} track${value.tracks.length === 1 ? "" : "s"} at the end of the queue (at most ${Q.maxPerCall} a call, ${Q.maxUpcoming} upcoming of yours) and asks again when they run out`
         : `an empty answer: Kino stops asking after ${Q.maxEmptyUpNext} in a row (an error or ${Q.timeoutMs / 1000} s without an answer counts too), and playback ends when the queue does`);
+    }
+    if (fn === contract.kinoHomeWidget.export) {
+      const W = contract.kinoHomeWidget;
+      stderr(`the home-screen widget would show "${value.title}" with ${value.items.length} title${value.items.length === 1 ? "" : "s"} (at most ${W.maxItems}); Kino asks every ${W.refreshHours} h, when it opens and on the refresh button, within ${W.timeoutMs / 1000} s, and keeps the last good answer on an error`);
+      if (!value.items.length) stderr("no item holds: Kino keeps the last good answer");
     }
     if (fn === "lyrics") stderr(`Kino shows: ${checked.shown === null ? "nothing (no lyrics Kino can draw for this track)" : checked.shown}`);
     if (fn === "segments") stderr(`Kino's button: ${JSON.stringify(segmentSkip(value))}`);
@@ -1091,6 +1118,31 @@ function applyImageThemeGoLine(go, event) {
 }
 
 /**
+ * apiVersion 35, additive: what the app does with a `go.addShortcut` in [go]: refused (said, false) without the person's own press
+ * (an `open` answer or a change); else Kino asks the launcher to pin a shortcut to THIS plugin, which the launcher confirms itself.
+ */
+export function addShortcutGoLine(go, event) {
+  if (!go?.addShortcut) return false;
+  if (event === null || event.name === "open" || event.trigger === "change") {
+    stderr("· dropped: go.addShortcut: only the person's own tap asks for a launcher shortcut");
+    return false;
+  }
+  stderr("· go.addShortcut: Kino asks the launcher to pin a shortcut to your own plugin (the launcher's own dialog is the person's yes; nothing on a TV). Kino drops it if the answer comes over 5 s after the tap, asks once per screen session, and says «Ya está en tu pantalla de inicio» instead when it is already pinned");
+  return true;
+}
+
+/** Additive: what the app does with a `go.adultUnlock` in [go]: refused (said, false) without the person's own press; else Kino's own 18+ code prompt. */
+export function adultUnlockGoLine(go, event) {
+  if (!go?.adultUnlock) return false;
+  if (event === null || event.name === "open" || event.trigger === "change") {
+    stderr("· dropped: go.adultUnlock: only the person's own tap asks for Kino's 18+ code");
+    return false;
+  }
+  stderr("· go.adultUnlock: Kino shows its own 18+ code prompt (nothing if already unlocked); on the right code `screen` is asked again with adultsUnlocked: true");
+  return true;
+}
+
+/**
  * apiVersion 18: what the app does with a `go.useTheme` in [go] from [manifest]'s plugin for [event] (null: not an event), its
  * screen's [activeTheme] as the call said it: refused (said, false) without the person's press, for a theme that is not the
  * plugin's, or going back to Kino's while none of its own is active; else Kino acts, shows its toast and calls `screen` again.
@@ -1273,7 +1325,7 @@ export function screenRequest(fn, rest, { context = null, state = null, recommen
   if (value !== undefined) {
     try { parsed = JSON.parse(value); } catch (e) { throw new Error(`the value must be JSON: ${e.message}`); }
   }
-  return { context: ctx, event: fakeScreenEvent(String(name), { arg: arg === undefined || arg === "" ? undefined : String(arg), value: parsed, state: ctx.state, route: ctx.route, device: ctx.device, lang: ctx.lang, activeTheme: ctx.activeTheme, installed: ctx.installed }) };
+  return { context: ctx, event: fakeScreenEvent(String(name), { arg: arg === undefined || arg === "" ? undefined : String(arg), value: parsed, state: ctx.state, route: ctx.route, device: ctx.device, lang: ctx.lang, activeTheme: ctx.activeTheme, installed: ctx.installed, caps: ctx.caps, adultsUnlocked: ctx.adultsUnlocked }) };
 }
 
 /** The plugin's export called with the app's arguments: `screen(context)` or `screenEvent(event)`, within the app's 20 s. */
@@ -1294,10 +1346,31 @@ export async function callScreen(plugin, fn, { context, event }, timeoutMs = SCR
  * code. An answer's `config` is checked against the manifest's settings and what Kino would write is said and written into the
  * kit's settings ([writeConfig]), as the app writes it into the plugin's real settings.
  */
-function printScreenAnswer(fn, answer, context, manifest, writeConfig = () => {}, event = null) {
+/**
+ * The stream as the app ends it, from the SSE text the plugin's `stream` would get: each `data:` line (with or without the
+ * space) whose JSON holds a string at `pick` adds it; `[DONE]` ends; comments, blanks and non-JSON are skipped. Over
+ * streamMaxChars the text is cut and the error is too_large. Returns `{ key, text, error? }` (no network here: no status).
+ */
+export function simulateStream(stream, sse) {
+  let text = "";
+  for (const line of String(sse).split(/\r?\n/)) {
+    if (!line.startsWith("data:")) continue;
+    const data = line.slice(5).replace(/^ /, "");
+    if (data.trim() === "[DONE]") break;
+    let v;
+    try { v = JSON.parse(data); } catch { continue; }
+    for (const k of stream.pick) v = v !== null && typeof v === "object" ? v[k] : undefined;
+    if (typeof v !== "string") continue;
+    text += v;
+    if (text.length > SCREEN_LIMITS.streamMaxChars) return { key: stream.key, text: text.slice(0, SCREEN_LIMITS.streamMaxChars), error: "too_large" };
+  }
+  return { key: stream.key, text };
+}
+
+function printScreenAnswer(fn, answer, context, manifest, writeConfig = () => {}, event = null, out = {}) {
   const lang = langOf(context);
   // As the app: a series title is kept only from a plugin that declares episodes; binds and config meet its settings.
-  const opts = { allowSeries: (manifest?.capabilities ?? []).includes("episodes"), settings: manifest?.settings ?? [], apiVersion: manifest ? featureApiVersion(manifest) : undefined };
+  const opts = { allowSeries: (manifest?.capabilities ?? []).includes("episodes"), settings: manifest?.settings ?? [], apiVersion: manifest ? featureApiVersion(manifest) : undefined, imageRefs: manifest ? allowsImageRefs(manifest) : false };
   if (fn === "screen") {
     const checked = checkScreenTree(answer, lang, undefined, opts);
     checked.dropped.forEach((d) => stderr(`· dropped: ${d}`));
@@ -1305,6 +1378,10 @@ function printScreenAnswer(fn, answer, context, manifest, writeConfig = () => {}
     // apiVersion 19: what Kino does with the two Scaffold properties that change its own Back and title bar.
     if (checked.tree.type === "scaffold" && checked.tree.onBack) stderr("· Scaffold.onBack: Kino's Back sends it to you instead of leaving (a failed or timed-out call, or a second Back meanwhile, closes the screen)");
     if (checked.tree.type === "scaffold" && checked.tree.appBar?.mergeWithKinoBar) stderr("· AppBar.mergeWithKinoBar: Kino draws one bar, your leading in Close's place and your title in your plugin's name's");
+    // The root's lifecycle: the events Kino would send as the screen lives (and nothing at all when it declares none).
+    if (checked.lifecycle) {
+      stderr(`· lifecycle: ${Object.entries(checked.lifecycle).filter(([, v]) => v).map(([k, v]) => `${k} "${v}"`).join(", ")}` + ((context?.caps ?? []).includes("lifecycle") ? "" : '; this context\'s caps has no "lifecycle": an older Kino sends none (try --context \'{"caps":["lifecycle"]}\')'));
+    }
     process.stdout.write(JSON.stringify(printScreenTree(checked.tree), null, 2) + "\n");
     return 0;
   }
@@ -1318,6 +1395,8 @@ function printScreenAnswer(fn, answer, context, manifest, writeConfig = () => {}
   if (checked.answer.go?.setExperience && !setExperienceGoLine(checked.answer.go, manifest, event)) delete checked.answer.go;
   if (checked.answer.go?.installPlugin && !installPluginGoLine(checked.answer.go, event)) delete checked.answer.go;
   if (checked.answer.go?.applyImageTheme && !applyImageThemeGoLine(checked.answer.go, event)) delete checked.answer.go;
+  if (checked.answer.go?.addShortcut && !addShortcutGoLine(checked.answer.go, event)) delete checked.answer.go;
+  if (checked.answer.go?.adultUnlock && !adultUnlockGoLine(checked.answer.go, event)) delete checked.answer.go;
   // As the app (Task 8m, 8s): a change's go.titleByIds or go.url is dropped; only the person's own tap opens one.
   const go = checked.answer.go;
   if (event && event.trigger === "change" && go && (go.titleByIds || go.url)) {
@@ -1334,6 +1413,21 @@ function printScreenAnswer(fn, answer, context, manifest, writeConfig = () => {}
       : context?.device === "tv" ? "only a phone shares an image" : null;
     if (why) { stderr(`· dropped: screen: answer.share: ${why}`); delete checked.answer.share; }
     else stderr(`· Kino draws "${checked.answer.share.key}" at ${SHARE.widthPx}x${SHARE.heightPx} with your plugin's name under it, then opens the system share sheet`);
+  }
+  // As the app: a stream only answers the person's own tap or submit, and only a Kino that says so in caps draws it.
+  if (checked.answer.stream) {
+    const st = checked.answer.stream;
+    if (!event || (event.trigger !== "tap" && event.trigger !== "submit")) { stderr("· dropped: screen: answer.stream: only the answer to the person's own tap or submit streams"); delete checked.answer.stream; }
+    else {
+      if (!(context?.caps ?? []).includes("stream")) stderr('· this context\'s caps has no "stream": an older Kino drops it (try --context \'{"caps":["stream"]}\')');
+      const host = (() => { try { return new URL(st.url).host; } catch { return st.url; } })();
+      const limits = `into the Text "${st.key}" at most every ${SCREEN_LIMITS.streamPublishMs} ms, up to ${SCREEN_LIMITS.streamMaxChars} characters and ${st.timeoutMs} ms, then sends "${st.done}" with { key, text, error?, status? }`;
+      if (st.door) {
+        if (!(context?.caps ?? []).includes("doorStream")) stderr('· this context\'s caps has no "doorStream": an older Kino drops stream.door (try --context \'{"caps":["stream","doorStream"]}\')');
+        stderr(`· Kino asks ${st.door.alias}.${st.door.call} for the SSE request, runs it itself (the request never reaches your plugin) and streams it ${limits}`);
+      } else stderr(`· Kino streams ${st.method} ${host} (SSE, pick ${st.pick.join(".")}) ${limits}`);
+      out.stream = st;
+    }
   }
   // As the app: Kino's own row of a job, only after the person's own tap or submit, for a job of this plugin.
   if (checked.answer.enableJob) {
@@ -1573,7 +1667,7 @@ async function jobCommand(targetArg, rest, opts) {
     shared: sharedDevices.of(kitDevice(opts)),
   });
   const caps = jobCaps(manifest);
-  const budget = jobBudget({ maxFetches: caps.maxFetches });
+  const budget = jobBudget({ maxFetches: caps.maxFetches, maxBytes: caps.maxBytes, maxStorage: caps.maxStorage });
   const wrapped = jobKino(kino, budget, (line) => stderr(`· ${line}`));
   globalThis.kino = wrapped;
   const plugin = (await loadPlugin(resolve(dir, manifest.entry), wrapped)).plugin;
@@ -1716,6 +1810,8 @@ export async function call(plugin, fn, rest, opts = {}) {
   if (fn === "segments") return plugin.segments(segmentsArg(rest));
   if (fn === "lyrics") return plugin.lyrics(lyricsArg(rest));
   if (fn === contract.kinoQueue.exports.upNext) return plugin[fn](upNextArg(rest));
+  // apiVersion 35's homeWidget: Kino calls widget() with no argument, in the background.
+  if (fn === contract.kinoHomeWidget.export) return plugin[fn]();
   if (fn === "meta") return callMeta(plugin, metaArg(rest));
   // apiVersion 15's pluginStore: the arguments the app's store sync and live calls send.
   if (fn === "storeSync") return plugin.storeSync({ reason: "reload", ...(opts.since !== undefined ? { since: opts.since } : {}), ...(opts.state ? { state: opts.state } : {}) });

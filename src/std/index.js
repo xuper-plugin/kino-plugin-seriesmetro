@@ -1,8 +1,8 @@
-// std 1.10.1 — the standard screen of the xuper-plugin site plugins (golden copy: C:\dev\xuper-plugin\_standard\src\std).
+// std 1.12.1 — the standard screen of the xuper-plugin site plugins (golden copy: C:\dev\xuper-plugin\_standard\src\std).
 // Copy this folder as it is into a plugin's src/std/; a change goes to the golden copy first, then to every plugin.
 //
 // It paints at once from what is kept, then fills each tab as the source answers:
-// - `open` reads no network: the active tab is drawn from its kept copy (skeletons if none) and the tabs that still need their
+// - `open` reads no network (but the Telegram switch, at most every 15 minutes: telegram.js): the active tab is drawn from its kept copy (skeletons if none) and the tabs that still need their
 //   rows become `pending` in the state.
 // - A timer (`every`, only while something is pending) loads ONE tab per tick. Each tab is kept (kino.storage) the moment it
 //   arrives, so a slow source never holds the others back.
@@ -10,9 +10,12 @@
 //   screen's events, so a prefetch made a tap wait seconds).
 // The bar's search hands the words to Kino's own search (this plugin as the source); a card or a slide opens Kino's own title
 // page. Ajustes is a page with Kino's own form of the plugin's settings and the donation.
+// std 1.12.0: the home carries the Telegram floating button and, once per device, the Telegram welcome (telegram.js; 1.12.1:
+// the welcome is drawn in place of the home, no pop-up).
 import { tabOf, recentOf, playedKey, slideText, MAX_SLIDES } from "./model.js";
 import { browseView, settingsView, gateView, resultsView, searchClosedOps, RESOLVER_REPO } from "./view.js";
 import { makeMetaCache } from "./metaCache.js";
+import { tgDecorate, tgOpen, tgPlainHome, tgHandle } from "./telegram.js";
 
 const TAB_KEY = "browseTab";
 const SNAP_PREFIX = "browse1:";
@@ -49,6 +52,13 @@ const DEFAULT_TABS = [{ id: "inicio", label: "Inicio", labelEn: "Home" }];
  * runs a timer of its own while it answers one.
  * `searchHere` (std 1.7.0, Da-Video): `{ sources: async () => [{ repo, name }], searchIn: async (q, repos) => [{ repo, name, ok,
  * items }] }`: the bar's search opens a results page here (one rail per source, as each answers) instead of Kino's search.
+ * `extras` (std 1.11.0, CineCalidad): `{ actions?: (ctx) => nodes, top?: (ctx) => nodes, nodes?: (ctx) => nodes, events?: { name:
+ * async (ev) => answer } }` beside the tabs: its own bar buttons (before the settings gear), nodes right under the slider before
+ * the rails (std 1.11.2), nodes added to the page (pop-ups declared in the tree, which a local `{ open: key }` ui operation
+ * opens at once) and its own events (never one of std's names).
+ * `nameStyle` (std 1.11.1): the bar's name style, one of Kino's text styles or a per-size map (`{ compact: "h5", expanded:
+ * "h4" }`); default "h4". The name always takes one line.
+ * `pluginId` (std 1.12.0): the manifest's id, for the Telegram switch's `exclude`; without it no Telegram button or welcome.
  * `titleOf(card)` / `typeOf(card)`: the title and type TMDB is asked for (optional). `tmdbPictures`: TMDB's poster on the cards
  * and its backdrop on the slides, for a site whose own pictures do not load. `imageHeaders`: `{ Referer, "User-Agent" }` sent
  * with the hero's and the rails' pictures (Kino 0.9.83+), for a site whose images need them.
@@ -79,8 +89,8 @@ export function snapshotRows(text, tab, now = Date.now()) {
 let lastSource = null;
 export const snapshotSource = () => lastSource;
 
-export function makeStandardScreen({ kino, name, nameEn, logo = null, logoAspect = "1:1", needsResolver, hasSettings, tabs, loadTab, homeKey = null, titleOf, typeOf, tmdbPictures = false, imageHeaders = null, searchHere = null, page = null, barSearch = true, backArrow = true, snapshot = null }) {
-  const cfg = { name, nameEn, logo, logoAspect, imageHeaders, hasSettings: !!hasSettings, barSearch: barSearch !== false, backArrow: backArrow !== false, tabs: Array.isArray(tabs) && tabs.length > 0 ? tabs : DEFAULT_TABS };
+export function makeStandardScreen({ kino, name, nameEn, nameStyle = null, logo = null, logoAspect = "1:1", needsResolver, hasSettings, tabs, loadTab, homeKey = null, titleOf, typeOf, tmdbPictures = false, imageHeaders = null, searchHere = null, page = null, extras = null, barSearch = true, backArrow = true, snapshot = null, pluginId = null }) {
+  const cfg = { name, nameEn, nameStyle, logo, logoAspect, imageHeaders, hasSettings: !!hasSettings, barSearch: barSearch !== false, backArrow: backArrow !== false, tabs: Array.isArray(tabs) && tabs.length > 0 ? tabs : DEFAULT_TABS };
   const TAB_IDS = cfg.tabs.map((t) => t.id);
   lastSource = { tabs: cfg.tabs, loadTab, titleOf, typeOf };
   /** [tab]'s rows from the repository's snapshot (`snapshot`: "owner/repo"), or null to scrape the site as before. */
@@ -211,9 +221,12 @@ export function makeStandardScreen({ kino, name, nameEn, logo = null, logoAspect
         ownActions: page.actions ? page.actions({ ...c, state: st }) || [] : [] });
       // The page may run its own timer (e.g. while a long job of its own runs): { ms, event }, one of its own events.
       const every = page.every ? page.every({ ...c, state: st }) : null;
-      return every ? { ...tree, every } : tree;
+      return tgDecorate(every ? { ...tree, every } : tree, c);
     }
-    return browseView(cfg, { tab, data, recent: meta.dress(recentOf(readKeys(), loaded)), pending, failed: !!(st.failed && st.failed[tab]), searching, device });
+    const x = { ...c, state: st };
+    return tgDecorate(browseView(cfg, { tab, data, recent: meta.dress(recentOf(readKeys(), loaded)), pending, failed: !!(st.failed && st.failed[tab]), searching, device,
+      ownActions: extras && extras.actions ? extras.actions(x) || [] : [], ownNodes: extras && extras.nodes ? extras.nodes(x) || [] : [],
+      ownTop: extras && extras.top ? extras.top(x) || [] : [] }), c);
   }
 
   /** The tab whose load Kino cut short last time (its mark outlived any call), cleared once read; else null. */
@@ -237,7 +250,13 @@ export function makeStandardScreen({ kino, name, nameEn, logo = null, logoAspect
   }
 
   const events = {
+    // std 1.12.0: the owner's Telegram switch (state.tg: the home's floating button) and its welcome, once per device, only on a
+    // plain opening of the home, never under the resolver gate.
     async open(ev) {
+      const gated = needsResolver && !(ev.installed && ev.installed[RESOLVER_REPO]);
+      return tgOpen(await events.openHome(ev), ev, { id: pluginId, kino, allowWelcome: tgPlainHome(ev) && !gated });
+    },
+    async openHome(ev) {
       if (page) {
         let patch = {};
         try { patch = (page.open ? await page.open(ev) : {}) || {}; } catch (e) { log("page open", (e && e.code) || "error"); }
@@ -348,10 +367,12 @@ export function makeStandardScreen({ kino, name, nameEn, logo = null, logoAspect
   async function screenEvent(ev) {
     const e = ev || {};
     const name = e.name != null ? e.name : e.event;
-    // The page's own events first (never one of std's names), then std's.
-    const own = page && page.events && typeof name === "string" && Object.hasOwn(page.events, name) && !Object.hasOwn(events, name) ? page.events[name] : null;
+    if (name === "tgJoin") return tgHandle(e, kino); // the Telegram welcome's picture, Join or Close (std 1.12.1)
+    // The page's (or the extras') own events first (never one of std's names), then std's.
+    const ownEvents = page && page.events ? page.events : extras && extras.events ? extras.events : null;
+    const own = ownEvents && typeof name === "string" && Object.hasOwn(ownEvents, name) && !Object.hasOwn(events, name) ? ownEvents[name] : null;
     if (own) return (await own({ ...e, state: e.state || {} })) ?? null;
-    const handler = typeof name === "string" && name !== "openTabs" && Object.hasOwn(events, name) ? events[name] : null;
+    const handler = typeof name === "string" && name !== "openTabs" && name !== "openHome" && Object.hasOwn(events, name) ? events[name] : null;
     return handler ? (await handler({ ...e, state: e.state || {} })) ?? null : null;
   }
 
