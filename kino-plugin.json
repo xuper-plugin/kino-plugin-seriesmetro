@@ -1,7 +1,7 @@
 {
   "id": "seriesmetro",
   "name": "SeriesMetro",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "apiVersion": 31,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -148,7 +148,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "1a533731cf78d38c28e159b38f2da661c112507b0bd5c23f7a3a498f210396d27f8a81b15bea6b1976cd15006535834b389d8c4ac139e5d4f76de45db7d42209"
+    "value": "55727197f5c64bae2079c886be0957b3f39f3f7512c8efa9f81053743cd94f42b4e4bbe0c60729f1b8776468e9cabef573f142e63217ca10fdf51f55fe901605"
   },
   "bundles": [
     "xuper-plugin/kino-plugin-kino-resolver"

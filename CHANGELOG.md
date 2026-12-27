@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+- On the TV, the Telegram welcome sits in the middle of the screen and the floating Telegram button no longer shows
+
 ## 1.4.0
 
 - Telegram (std 1.12.0), behind the owner's remote switch: a welcome picture once per device (TV: QR; phone: tap or Join) and a Telegram floating button on the home
