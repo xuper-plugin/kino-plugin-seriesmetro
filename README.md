@@ -1,14 +1,15 @@
 # SeriesMetro — plugin de Kino
 
 Películas y series en **latino, castellano o subtituladas**, a través de [SeriesMetro](https://www3.seriesmetro.net), con el
-catálogo de TMDB. Necesita Kino 0.9.55 o posterior.
+catálogo de TMDB. Necesita Kino 0.9.93 o posterior.
 
-Es la misma fuente que el plugin **Latino** trae entre las suyas (`src/sources/seriesmetro.js` allá); este plugin va solo, con su
-propio extractor (Fastream).
+Es la misma fuente que el plugin **Latino** trae entre las suyas (`src/sources/seriesmetro.js` allá); este plugin va solo.
+Los servidores los abre **Kino Resolver** (`xuper-plugin/kino-plugin-kino-resolver`): mientras falte, la pantalla muestra el botón para
+instalarlo y no reproduce nada.
 
 ## Instalar
 
-En Kino: **Plugins ▸ Agregar un plugin ▸ Kino**, y pega la dirección de este repositorio.
+En Kino: **Plugins ▸ Agregar plugins ▸ +** (en la TV, **Ajustes ▸ Plugins ▸ +**), y pega la dirección de este repositorio.
 
 ## Qué trae
 
@@ -29,9 +30,8 @@ En Kino: **Plugins ▸ Agregar un plugin ▸ Kino**, y pega la dirección de est
 - El sitio no muestra año en la página de una serie, así que se juzga con el de su episodio. Para encontrar un título se usan
   sus nombres en TMDB (es-MX, es-ES, original e inglés) y su año, que se guardan 7 días. Otro título con el mismo nombre se
   descarta por el año.
-- **Fastream** solo contesta a clientes que parecen un navegador: el plugin manda un `User-Agent` de navegador y el sitio como
-  `Referer`. Kino muestra en rojo que el plugin "puede reproducir video desde cualquier servidor" (`streamHosts: "any"`), porque
-  la lista y los segmentos llegan de un CDN que cambia.
+- Si Kino Resolver no puede con un servidor, el plugin lo intenta en el navegador oculto de Kino (el manifest pide `browser`; se muestra en
+  rojo al instalar), igual que `fetchHosts: "any"` y `streamHosts: "any"`: el video llega de un CDN que cambia.
 
 ## Desarrollo
 
